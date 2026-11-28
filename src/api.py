@@ -18,15 +18,22 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-def consultar(sql, parametros=None):
-    with psycopg.connect(
+def conectar():
+    url = os.getenv("DATABASE_URL")
+    if url:
+        return psycopg.connect(url, row_factory=dict_row)
+    return psycopg.connect(
         host=os.getenv("DB_HOST"),
         port=os.getenv("DB_PORT"),
         dbname=os.getenv("DB_NAME"),
         user=os.getenv("DB_USER"),
         password=os.getenv("DB_PASSWORD"),
         row_factory=dict_row,
-    ) as conexao:
+    )
+
+
+def consultar(sql, parametros=None):
+    with conectar() as conexao:
         with conexao.cursor() as cursor:
             cursor.execute(sql, parametros)
             return cursor.fetchall()
