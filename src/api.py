@@ -2,7 +2,8 @@ import os
 
 import psycopg
 from dotenv import load_dotenv
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, HTTPException, Query
+from pydantic import BaseModel, Field
 from psycopg.rows import dict_row
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -198,3 +199,108 @@ def resumo():
             (SELECT to_char(MAX(iniciada_em), 'DD/MM/YYYY') FROM coleta) AS ultima_coleta
         """
     )[0]
+    
+    
+def exigir_escrita():
+    if os.getenv("PERMITIR_ESCRITA") != "1":
+        raise HTTPException(status_code=403, detail="Escrita desativada neste ambiente")
+
+
+class NovaEmpresa(BaseModel):
+    nome: str = Field(min_length=2, max_length=200)
+    setor: str | None = Field(default=None, max_length=100)
+
+
+class NovoTratamento(BaseModel):
+    nome: str = Field(min_length=2, max_length=200)
+    finalidade: str = Field(min_length=3)
+    base_legal_id: int
+    categorias_dados: str | None = None
+    dados_sensiveis: bool = False
+    compartilha_com_terceiros: bool = False
+    prazo_retencao: str | None = Field(default=None, max_length=100)
+    tema_juridico: str | None = Field(default=None, max_length=60)
+
+
+def pontuar_risco(tratamento):
+    pontos = 0
+    if tratamento["dados_sensiveis"]:
+        pontos += 3
+    if tratamento["compartilha_com_terceiros"]:
+        pontos += 2
+    if not tratamento["prazo_retencao"]:
+        pontos += 1
+    if pontos >= 5:
+        nivel = "alto"
+    elif pontos >= 3:
+        nivel = "medio"
+    else:
+        nivel = "baixo"
+    return pontos, nivel
+
+
+@app.get("/bases-legais")
+def bases_legais():
+    return consultar("SELECT id, nome FROM base_legal ORDER BY id")
+
+
+@app.get("/empresas")
+def listar_empresas():
+    return consultar("SELECT id, nome, setor FROM empresa ORDER BY id")
+
+
+@app.post("/empresas", status_code=201)
+def criar_empresa(empresa: NovaEmpresa):
+    exigir_escrita()
+    return consultar(
+        "INSERT INTO empresa (nome, setor) VALUES (%s, %s) RETURNING id, nome, setor",
+        (empresa.nome, empresa.setor),
+    )[0]
+
+
+@app.post("/empresas/{empresa_id}/tratamentos", status_code=201)
+def criar_tratamento(empresa_id: int, tratamento: NovoTratamento):
+    exigir_escrita()
+    if not consultar("SELECT 1 FROM empresa WHERE id = %s", (empresa_id,)):
+        raise HTTPException(status_code=404, detail="Empresa não encontrada")
+    if not consultar("SELECT 1 FROM base_legal WHERE id = %s", (tratamento.base_legal_id,)):
+        raise HTTPException(status_code=422, detail="Base legal inválida")
+    return consultar(
+        """
+        INSERT INTO tratamento
+            (empresa_id, nome, finalidade, base_legal_id, categorias_dados,
+             dados_sensiveis, compartilha_com_terceiros, prazo_retencao, tema_juridico)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+        RETURNING id
+        """,
+        (
+            empresa_id,
+            tratamento.nome,
+            tratamento.finalidade,
+            tratamento.base_legal_id,
+            tratamento.categorias_dados,
+            tratamento.dados_sensiveis,
+            tratamento.compartilha_com_terceiros,
+            tratamento.prazo_retencao,
+            tratamento.tema_juridico,
+        ),
+    )[0]
+
+
+@app.get("/empresas/{empresa_id}/tratamentos")
+def listar_tratamentos(empresa_id: int):
+    linhas = consultar(
+        """
+        SELECT t.id, t.nome, t.finalidade, b.nome AS base_legal,
+               t.categorias_dados, t.dados_sensiveis,
+               t.compartilha_com_terceiros, t.prazo_retencao, t.tema_juridico
+        FROM tratamento t
+        JOIN base_legal b ON b.id = t.base_legal_id
+        WHERE t.empresa_id = %s
+        ORDER BY t.id
+        """,
+        (empresa_id,),
+    )
+    for linha in linhas:
+        linha["risco_pontos"], linha["risco_nivel"] = pontuar_risco(linha)
+    return linhas
