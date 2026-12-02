@@ -17,7 +17,7 @@ Pipeline de dados que coleta, organiza e analisa decisões judiciais brasileiras
 - Dashboard em Next.js com status das coletas e gráficos por ano, tribunal, assunto, classe e acórdãos do STJ
 - Classificação dos acórdãos por tema (consumidor, bancário, crédito, vazamento, internet etc.) com regras de palavras-chave
 - Busca por texto nas ementas, com destaque dos termos encontrados
-
+- Plataforma de conformidade LGPD (demonstração): cadastro de tratamentos de dados com base legal e score de risco didático, ligada aos temas da jurisprudência
 ## Stack
 
 PostgreSQL · Docker Compose · Python (requests, psycopg, FastAPI) · SQL · Next.js · Tailwind · Recharts
@@ -52,6 +52,8 @@ PostgreSQL · Docker Compose · Python (requests, psycopg, FastAPI) · SQL · Ne
 - Só os metadados e a ementa dos acórdãos são guardados, não o texto integral
 - Os temas vêm de palavras-chave, então são uma classificação aproximada: um acórdão pode ter mais de um tema e 6 dos 82 ficaram sem tema definido
 - A busca por texto cobre só as ementas (não o texto integral) e exige as palavras com acento
+- A plataforma de conformidade usa dados fictícios e tem o cadastro desativado no ambiente publicado. O score de risco é didático e não substitui avaliação jurídica
+
 ## Como rodar
 
 1. Clone o repositório e crie o ambiente: `python -m venv .venv`, ative-o e rode `pip install -r requirements.txt`
