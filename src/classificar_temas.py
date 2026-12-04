@@ -2,6 +2,7 @@ import glob
 import json
 import os
 from collections import Counter
+from conexao import conectar
 
 import psycopg
 from dotenv import load_dotenv
@@ -11,13 +12,7 @@ from temas import temas_do_texto
 
 load_dotenv()
 
-with psycopg.connect(
-    host=os.getenv("DB_HOST"),
-    port=os.getenv("DB_PORT"),
-    dbname=os.getenv("DB_NAME"),
-    user=os.getenv("DB_USER"),
-    password=os.getenv("DB_PASSWORD"),
-) as conexao:
+with conectar() as conexao:
     with conexao.cursor() as cursor:
         cursor.execute("SELECT id_stj, relacao_lgpd FROM acordao")
         relacoes = dict(cursor.fetchall())

@@ -1,6 +1,7 @@
 import os
 import time
 from datetime import datetime
+from conexao import conectar
 
 import psycopg
 import requests
@@ -60,14 +61,7 @@ def buscar_pagina(sigla, search_after):
     return None
 
 
-def conectar_banco():
-    return psycopg.connect(
-        host=os.getenv("DB_HOST"),
-        port=os.getenv("DB_PORT"),
-        dbname=os.getenv("DB_NAME"),
-        user=os.getenv("DB_USER"),
-        password=os.getenv("DB_PASSWORD"),
-    )
+
 
 
 def converter_data(texto):
@@ -147,49 +141,51 @@ def finalizar_coleta(cursor, coleta_id, total, falhou):
 
 resumo = {}
 
-with conectar_banco() as conexao:
-    for sigla, nome in TRIBUNAIS.items():
-        print(f"{sigla}: buscando...")
+for sigla, nome in TRIBUNAIS.items():
+    print(f"{sigla}: buscando...")
 
+    with conectar() as conexao:
         with conexao.cursor() as cursor:
             tribunal_id = garantir_tribunal(cursor, sigla, nome)
             coleta_id = iniciar_coleta(cursor, tribunal_id)
-        conexao.commit()
 
-        total = 0
-        search_after = None
-        falhou = False
+    total = 0
+    search_after = None
+    falhou = False
 
-        for pagina in range(1, MAX_PAGINAS + 1):
+    for pagina in range(1, MAX_PAGINAS + 1):
+        resultados = buscar_pagina(sigla, search_after)
+        if resultados is None:
+            falhou = True
+            break
+
+        if not resultados:
+            print("  página vazia, confirmando se acabou mesmo...")
+            time.sleep(ESPERA_SEGUNDOS)
             resultados = buscar_pagina(sigla, search_after)
             if resultados is None:
                 falhou = True
                 break
-
             if not resultados:
-                print("  página vazia, confirmando se acabou mesmo...")
-                time.sleep(ESPERA_SEGUNDOS)
-                resultados = buscar_pagina(sigla, search_after)
-                if resultados is None:
-                    falhou = True
-                    break
-                if not resultados:
-                    break
+                break
 
+        with conectar() as conexao:
             with conexao.cursor() as cursor:
                 for item in resultados:
                     gravar_processo(cursor, tribunal_id, item["_source"])
-            conexao.commit()
 
-            total += len(resultados)
-            search_after = resultados[-1]["sort"]
-            print(f"  página {pagina}: {total} processos até agora")
-            time.sleep(PAUSA_ENTRE_PAGINAS)
+        total += len(resultados)
+        search_after = resultados[-1]["sort"]
+        print(f"  página {pagina}: {total} processos até agora")
+        time.sleep(PAUSA_ENTRE_PAGINAS)
+
+    with conectar() as conexao:
         with conexao.cursor() as cursor:
             finalizar_coleta(cursor, coleta_id, total, falhou)
-        conexao.commit()
-        resumo[sigla] = f"{total}" + (" (parou no meio por erro da API)" if falhou else "")
-        time.sleep(PAUSA_ENTRE_TRIBUNAIS)
+
+    resumo[sigla] = f"{total}" + (" (parou no meio por erro da API)" if falhou else "")
+    time.sleep(PAUSA_ENTRE_TRIBUNAIS)
+
 print()
 print("RESUMO")
 for sigla, resultado in resumo.items():
