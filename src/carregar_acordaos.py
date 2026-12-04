@@ -3,6 +3,7 @@ import json
 import os
 from collections import Counter
 from datetime import datetime
+from conexao import conectar
 
 import psycopg
 from dotenv import load_dotenv
@@ -39,13 +40,7 @@ for acordao in todos.values():
 print(f"Acórdãos lidos: {len(todos)}")
 print(f"Selecionados para gravar: {len(selecionados)}")
 
-with psycopg.connect(
-    host=os.getenv("DB_HOST"),
-    port=os.getenv("DB_PORT"),
-    dbname=os.getenv("DB_NAME"),
-    user=os.getenv("DB_USER"),
-    password=os.getenv("DB_PASSWORD"),
-) as conexao:
+with conectar() as conexao:
     with conexao.cursor() as cursor:
         for acordao, relacao in selecionados:
             cursor.execute(
