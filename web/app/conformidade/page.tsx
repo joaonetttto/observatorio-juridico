@@ -337,6 +337,7 @@ export default function Conformidade() {
           </ul>
         </section>
       )}
+            {empresaId !== null && <Requisicoes empresaId={empresaId} />}
     </main>
   );
 }
