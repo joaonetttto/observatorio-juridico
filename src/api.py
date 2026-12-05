@@ -6,6 +6,7 @@ from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 from psycopg.rows import dict_row
 from fastapi.middleware.cors import CORSMiddleware
+from typing import Literal
 
 load_dotenv()
 
@@ -15,7 +16,7 @@ app.add_middleware(
     allow_origins=os.getenv(
         "ORIGENS_PERMITIDAS", "http://localhost:3000,http://127.0.0.1:3000"
     ).split(","),
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "PATCH"],
     allow_headers=["*"],
 )
 
@@ -304,3 +305,86 @@ def listar_tratamentos(empresa_id: int):
     for linha in linhas:
         linha["risco_pontos"], linha["risco_nivel"] = pontuar_risco(linha)
     return linhas
+
+class NovaRequisicao(BaseModel):
+    direito_id: int
+    titular_ref: str = Field(min_length=2, max_length=100)
+    descricao: str | None = None
+    prazo_dias: int = Field(default=15, ge=1, le=365)
+
+
+class NovoStatus(BaseModel):
+    status: Literal["aberta", "em_andamento", "concluida"]
+
+
+@app.get("/direitos-titular")
+def direitos_titular():
+    return consultar("SELECT id, nome FROM direito_titular ORDER BY id")
+
+
+@app.get("/empresas/{empresa_id}/requisicoes")
+def listar_requisicoes(empresa_id: int):
+    return consultar(
+        """
+        SELECT r.id,
+               d.nome AS direito,
+               r.titular_ref,
+               r.descricao,
+               to_char(r.data_requisicao, 'DD/MM/YYYY') AS data_requisicao,
+               r.prazo_dias,
+               to_char(r.data_requisicao + r.prazo_dias, 'DD/MM/YYYY') AS data_limite,
+               r.status,
+               (r.status <> 'concluida'
+                AND CURRENT_DATE > r.data_requisicao + r.prazo_dias) AS atrasada,
+               (r.data_requisicao + r.prazo_dias - CURRENT_DATE) AS dias_restantes
+        FROM requisicao_titular r
+        JOIN direito_titular d ON d.id = r.direito_id
+        WHERE r.empresa_id = %s
+        ORDER BY r.id DESC
+        """,
+        (empresa_id,),
+    )
+
+
+@app.post("/empresas/{empresa_id}/requisicoes", status_code=201)
+def criar_requisicao(empresa_id: int, requisicao: NovaRequisicao):
+    exigir_escrita()
+    if not consultar("SELECT 1 FROM empresa WHERE id = %s", (empresa_id,)):
+        raise HTTPException(status_code=404, detail="Empresa não encontrada")
+    if not consultar(
+        "SELECT 1 FROM direito_titular WHERE id = %s", (requisicao.direito_id,)
+    ):
+        raise HTTPException(status_code=422, detail="Direito inválido")
+    return consultar(
+        """
+        INSERT INTO requisicao_titular
+            (empresa_id, direito_id, titular_ref, descricao, prazo_dias)
+        VALUES (%s, %s, %s, %s, %s)
+        RETURNING id
+        """,
+        (
+            empresa_id,
+            requisicao.direito_id,
+            requisicao.titular_ref,
+            requisicao.descricao,
+            requisicao.prazo_dias,
+        ),
+    )[0]
+
+
+@app.patch("/requisicoes/{requisicao_id}")
+def atualizar_requisicao(requisicao_id: int, dados: NovoStatus):
+    exigir_escrita()
+    linhas = consultar(
+        """
+        UPDATE requisicao_titular
+        SET status = %s,
+            concluida_em = CASE WHEN %s = 'concluida' THEN CURRENT_DATE ELSE NULL END
+        WHERE id = %s
+        RETURNING id, status
+        """,
+        (dados.status, dados.status, requisicao_id),
+    )
+    if not linhas:
+        raise HTTPException(status_code=404, detail="Requisição não encontrada")
+    return linhas[0]

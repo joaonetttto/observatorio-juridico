@@ -54,3 +54,26 @@ def test_risco_baixo_sem_fatores():
         "prazo_retencao": "5 anos",
     }
     assert pontuar_risco(tratamento) == (0, "baixo")
+    
+def test_criar_requisicao_com_escrita_desativada(monkeypatch):
+    monkeypatch.delenv("PERMITIR_ESCRITA", raising=False)
+    corpo = {"direito_id": 1, "titular_ref": "Titular 001"}
+    assert client.post("/empresas/1/requisicoes", json=corpo).status_code == 403
+
+
+def test_atualizar_requisicao_com_escrita_desativada(monkeypatch):
+    monkeypatch.delenv("PERMITIR_ESCRITA", raising=False)
+    resposta = client.patch("/requisicoes/1", json={"status": "concluida"})
+    assert resposta.status_code == 403
+
+
+def test_status_invalido_e_recusado(monkeypatch):
+    monkeypatch.setenv("PERMITIR_ESCRITA", "1")
+    resposta = client.patch("/requisicoes/1", json={"status": "inventado"})
+    assert resposta.status_code == 422
+
+
+def test_listar_requisicoes_devolve_o_que_vem_do_banco(monkeypatch):
+    dados = [{"id": 1, "direito": "Acesso aos dados", "atrasada": False}]
+    monkeypatch.setattr("api.consultar", lambda sql, parametros=None: dados)
+    assert client.get("/empresas/1/requisicoes").json() == dados
