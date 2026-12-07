@@ -17,7 +17,7 @@ Pipeline de dados que coleta, organiza e analisa decisões judiciais brasileiras
 - Dashboard em Next.js com status das coletas e gráficos por ano, tribunal, assunto, classe e acórdãos do STJ
 - Classificação dos acórdãos por tema (consumidor, bancário, crédito, vazamento, internet etc.) com regras de palavras-chave
 - Busca por texto nas ementas, com destaque dos termos encontrados
-- Plataforma de conformidade LGPD (demonstração): cadastro de tratamentos de dados com base legal e score de risco didático, ligada aos temas da jurisprudência
+- Plataforma de conformidade LGPD (demonstração): cadastro de tratamentos de dados com base legal e score de risco didático, ligada aos temas da jurisprudência, e controle de requisições de titulares com prazo e alerta de atraso
 ## Stack
 
 PostgreSQL · Docker Compose · Python (requests, psycopg, FastAPI) · SQL · Next.js · Tailwind · Recharts
