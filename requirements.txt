@@ -5,3 +5,5 @@ uvicorn
 pytest
 httpx2
 requests
+pwdlib[argon2]
+pyjwt
