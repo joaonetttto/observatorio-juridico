@@ -1,0 +1,7 @@
+CREATE TABLE IF NOT EXISTS usuario (
+    id SERIAL PRIMARY KEY,
+    empresa_id INTEGER NOT NULL REFERENCES empresa(id),
+    email VARCHAR(200) NOT NULL UNIQUE,
+    senha_hash TEXT NOT NULL,
+    criado_em TIMESTAMP NOT NULL DEFAULT NOW()
+);

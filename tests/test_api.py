@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 
-from api import app, pontuar_risco, pontuar_risco, pontuar_risco
+from api import app, pontuar_risco, senhas
 
 client = TestClient(app)
 
@@ -77,3 +77,63 @@ def test_listar_requisicoes_devolve_o_que_vem_do_banco(monkeypatch):
     dados = [{"id": 1, "direito": "Acesso aos dados", "atrasada": False}]
     monkeypatch.setattr("api.consultar", lambda sql, parametros=None: dados)
     assert client.get("/empresas/1/requisicoes").json() == dados
+    
+def test_eu_sem_token_devolve_401():
+    assert client.get("/eu").status_code == 401
+
+
+def test_eu_com_token_invalido_devolve_401(monkeypatch):
+    monkeypatch.setenv("JWT_SECRET", "x" * 32)
+    resposta = client.get("/eu", headers={"Authorization": "Bearer lixo"})
+    assert resposta.status_code == 401
+
+
+def test_login_com_email_inexistente_devolve_401(monkeypatch):
+    monkeypatch.setenv("JWT_SECRET", "x" * 32)
+    monkeypatch.setattr("api.consultar", lambda sql, parametros=None: [])
+    corpo = {"email": "a@b.com", "senha": "qualquer-senha"}
+    assert client.post("/auth/login", json=corpo).status_code == 401
+
+
+def test_login_correto_devolve_token_que_abre_o_eu(monkeypatch):
+    monkeypatch.setenv("JWT_SECRET", "x" * 32)
+    hash_certo = senhas.hash("senha-segura-123")
+
+    def banco_falso(sql, parametros=None):
+        if "JOIN empresa" in sql:
+            return [{"email": "a@b.com", "empresa_id": 7, "empresa_nome": "Empresa X"}]
+        return [{"id": 1, "empresa_id": 7, "senha_hash": hash_certo}]
+
+    monkeypatch.setattr("api.consultar", banco_falso)
+    corpo = {"email": "a@b.com", "senha": "senha-segura-123"}
+    resposta = client.post("/auth/login", json=corpo)
+    assert resposta.status_code == 200
+
+    token = resposta.json()["access_token"]
+    dados = client.get("/eu", headers={"Authorization": f"Bearer {token}"}).json()
+    assert dados["empresa_id"] == 7
+
+
+def test_login_com_senha_errada_devolve_401(monkeypatch):
+    monkeypatch.setenv("JWT_SECRET", "x" * 32)
+    hash_certo = senhas.hash("senha-segura-123")
+    monkeypatch.setattr(
+        "api.consultar",
+        lambda sql, parametros=None: [
+            {"id": 1, "empresa_id": 7, "senha_hash": hash_certo}
+        ],
+    )
+    corpo = {"email": "a@b.com", "senha": "senha-errada-999"}
+    assert client.post("/auth/login", json=corpo).status_code == 401
+
+
+def test_cadastro_desativado_por_padrao(monkeypatch):
+    monkeypatch.delenv("PERMITIR_CADASTRO", raising=False)
+    corpo = {"empresa_nome": "Empresa X", "email": "a@b.com", "senha": "senha-segura-123"}
+    assert client.post("/auth/cadastro", json=corpo).status_code == 403
+
+
+def test_cadastro_recusa_senha_curta(monkeypatch):
+    monkeypatch.setenv("PERMITIR_CADASTRO", "1")
+    corpo = {"empresa_nome": "Empresa X", "email": "a@b.com", "senha": "curta"}
+    assert client.post("/auth/cadastro", json=corpo).status_code == 422
