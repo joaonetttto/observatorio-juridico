@@ -1,8 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-
-const API = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
+import { chamar, textoDoErro } from "../auth";
 
 type Direito = { id: number; nome: string };
 type Requisicao = {
@@ -27,27 +26,6 @@ const FORM_VAZIO = {
 
 const CAMPO =
   "w-full rounded border border-gray-700 bg-gray-900 px-3 py-2 text-sm";
-
-async function chamar(
-  caminho: string,
-  metodo: "POST" | "PATCH",
-  corpo: object,
-) {
-  const resposta = await fetch(`${API}${caminho}`, {
-    method: metodo,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(corpo),
-  });
-  if (resposta.status === 403) {
-    throw new Error(
-      "O cadastro está desativado neste ambiente (versão de demonstração).",
-    );
-  }
-  if (!resposta.ok) {
-    throw new Error("Não foi possível salvar. Confira os campos.");
-  }
-  return resposta.json();
-}
 
 function Situacao({ r }: { r: Requisicao }) {
   if (r.status === "concluida") {
@@ -78,15 +56,13 @@ export default function Requisicoes({ empresaId }: { empresaId: number }) {
   const [mensagem, setMensagem] = useState<string | null>(null);
 
   const carregar = useCallback(async () => {
-    const dados: Requisicao[] = await fetch(
-      `${API}/empresas/${empresaId}/requisicoes`,
-    ).then((r) => r.json());
-    setRequisicoes(dados);
+    setRequisicoes(
+      await chamar<Requisicao[]>(`/empresas/${empresaId}/requisicoes`),
+    );
   }, [empresaId]);
 
   useEffect(() => {
-    fetch(`${API}/direitos-titular`)
-      .then((r) => r.json())
+    chamar<Direito[]>("/direitos-titular")
       .then(setDireitos)
       .catch(() => setDireitos([]));
   }, []);
@@ -98,26 +74,29 @@ export default function Requisicoes({ empresaId }: { empresaId: number }) {
   async function criar() {
     setMensagem(null);
     try {
-      await chamar(`/empresas/${empresaId}/requisicoes`, "POST", {
-        direito_id: Number(form.direito_id),
-        titular_ref: form.titular_ref,
-        descricao: form.descricao || null,
-        prazo_dias: Number(form.prazo_dias),
+      await chamar(`/empresas/${empresaId}/requisicoes`, {
+        metodo: "POST",
+        corpo: {
+          direito_id: Number(form.direito_id),
+          titular_ref: form.titular_ref,
+          descricao: form.descricao || null,
+          prazo_dias: Number(form.prazo_dias),
+        },
       });
       setForm(FORM_VAZIO);
       await carregar();
     } catch (erro) {
-      setMensagem((erro as Error).message);
+      setMensagem(textoDoErro(erro));
     }
   }
 
   async function mudarStatus(id: number, status: string) {
     setMensagem(null);
     try {
-      await chamar(`/requisicoes/${id}`, "PATCH", { status });
+      await chamar(`/requisicoes/${id}`, { metodo: "PATCH", corpo: { status } });
       await carregar();
     } catch (erro) {
-      setMensagem((erro as Error).message);
+      setMensagem(textoDoErro(erro));
     }
   }
 
