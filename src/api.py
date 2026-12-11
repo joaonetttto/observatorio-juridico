@@ -1,19 +1,16 @@
 import os
-
-import psycopg
-from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Query
-from pydantic import BaseModel, Field
-from psycopg.rows import dict_row
-from fastapi.middleware.cors import CORSMiddleware
-from typing import Literal
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 
 import jwt
-from fastapi import Depends
+import psycopg
+from dotenv import load_dotenv
+from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from psycopg.rows import dict_row
 from pwdlib import PasswordHash
-
+from pydantic import BaseModel, Field
 
 load_dotenv()
 
@@ -26,6 +23,7 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PATCH"],
     allow_headers=["*"],
 )
+
 
 def conectar():
     url = os.getenv("DATABASE_URL")
@@ -46,6 +44,11 @@ def consultar(sql, parametros=None):
         with conexao.cursor() as cursor:
             cursor.execute(sql, parametros)
             return cursor.fetchall()
+
+
+# ---------------------------------------------------------------------------
+# Rotas públicas (dados abertos do observatório)
+# ---------------------------------------------------------------------------
 
 
 @app.get("/saude")
@@ -108,7 +111,8 @@ def classes(limite: int = Query(10, ge=1, le=50)):
         """,
         (limite,),
     )
-    
+
+
 @app.get("/coletas")
 def coletas():
     return consultar(
@@ -124,7 +128,8 @@ def coletas():
         ORDER BY t.sigla, c.iniciada_em DESC
         """
     )
-    
+
+
 @app.get("/acordaos-por-ano")
 def acordaos_por_ano():
     return consultar(
@@ -153,7 +158,8 @@ def acordaos_recentes():
         LIMIT 5
         """
     )
-    
+
+
 @app.get("/acordaos-por-tema")
 def acordaos_por_tema():
     return consultar(
@@ -166,8 +172,8 @@ def acordaos_por_tema():
         ORDER BY quantidade DESC
         """
     )
-    
-    
+
+
 @app.get("/acordaos-busca")
 def acordaos_busca(
     q: str = Query(..., min_length=2, max_length=100),
@@ -194,8 +200,8 @@ def acordaos_busca(
         """,
         (q, q, q, limite),
     )
-    
-    
+
+
 @app.get("/resumo")
 def resumo():
     return consultar(
@@ -207,195 +213,11 @@ def resumo():
             (SELECT to_char(MAX(iniciada_em), 'DD/MM/YYYY') FROM coleta) AS ultima_coleta
         """
     )[0]
-    
-    
-def exigir_escrita():
-    if os.getenv("PERMITIR_ESCRITA") != "1":
-        raise HTTPException(status_code=403, detail="Escrita desativada neste ambiente")
 
 
-class NovaEmpresa(BaseModel):
-    nome: str = Field(min_length=2, max_length=200)
-    setor: str | None = Field(default=None, max_length=100)
-
-
-class NovoTratamento(BaseModel):
-    nome: str = Field(min_length=2, max_length=200)
-    finalidade: str = Field(min_length=3)
-    base_legal_id: int
-    categorias_dados: str | None = None
-    dados_sensiveis: bool = False
-    compartilha_com_terceiros: bool = False
-    prazo_retencao: str | None = Field(default=None, max_length=100)
-    tema_juridico: str | None = Field(default=None, max_length=60)
-
-
-def pontuar_risco(tratamento):
-    pontos = 0
-    if tratamento["dados_sensiveis"]:
-        pontos += 3
-    if tratamento["compartilha_com_terceiros"]:
-        pontos += 2
-    if not tratamento["prazo_retencao"]:
-        pontos += 1
-    if pontos >= 5:
-        nivel = "alto"
-    elif pontos >= 3:
-        nivel = "medio"
-    else:
-        nivel = "baixo"
-    return pontos, nivel
-
-
-@app.get("/bases-legais")
-def bases_legais():
-    return consultar("SELECT id, nome FROM base_legal ORDER BY id")
-
-
-@app.get("/empresas")
-def listar_empresas():
-    return consultar("SELECT id, nome, setor FROM empresa ORDER BY id")
-
-
-@app.post("/empresas", status_code=201)
-def criar_empresa(empresa: NovaEmpresa):
-    exigir_escrita()
-    return consultar(
-        "INSERT INTO empresa (nome, setor) VALUES (%s, %s) RETURNING id, nome, setor",
-        (empresa.nome, empresa.setor),
-    )[0]
-
-
-@app.post("/empresas/{empresa_id}/tratamentos", status_code=201)
-def criar_tratamento(empresa_id: int, tratamento: NovoTratamento):
-    exigir_escrita()
-    if not consultar("SELECT 1 FROM empresa WHERE id = %s", (empresa_id,)):
-        raise HTTPException(status_code=404, detail="Empresa não encontrada")
-    if not consultar("SELECT 1 FROM base_legal WHERE id = %s", (tratamento.base_legal_id,)):
-        raise HTTPException(status_code=422, detail="Base legal inválida")
-    return consultar(
-        """
-        INSERT INTO tratamento
-            (empresa_id, nome, finalidade, base_legal_id, categorias_dados,
-             dados_sensiveis, compartilha_com_terceiros, prazo_retencao, tema_juridico)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-        RETURNING id
-        """,
-        (
-            empresa_id,
-            tratamento.nome,
-            tratamento.finalidade,
-            tratamento.base_legal_id,
-            tratamento.categorias_dados,
-            tratamento.dados_sensiveis,
-            tratamento.compartilha_com_terceiros,
-            tratamento.prazo_retencao,
-            tratamento.tema_juridico,
-        ),
-    )[0]
-
-
-@app.get("/empresas/{empresa_id}/tratamentos")
-def listar_tratamentos(empresa_id: int):
-    linhas = consultar(
-        """
-        SELECT t.id, t.nome, t.finalidade, b.nome AS base_legal,
-               t.categorias_dados, t.dados_sensiveis,
-               t.compartilha_com_terceiros, t.prazo_retencao, t.tema_juridico
-        FROM tratamento t
-        JOIN base_legal b ON b.id = t.base_legal_id
-        WHERE t.empresa_id = %s
-        ORDER BY t.id
-        """,
-        (empresa_id,),
-    )
-    for linha in linhas:
-        linha["risco_pontos"], linha["risco_nivel"] = pontuar_risco(linha)
-    return linhas
-
-class NovaRequisicao(BaseModel):
-    direito_id: int
-    titular_ref: str = Field(min_length=2, max_length=100)
-    descricao: str | None = None
-    prazo_dias: int = Field(default=15, ge=1, le=365)
-
-
-class NovoStatus(BaseModel):
-    status: Literal["aberta", "em_andamento", "concluida"]
-
-
-@app.get("/direitos-titular")
-def direitos_titular():
-    return consultar("SELECT id, nome FROM direito_titular ORDER BY id")
-
-
-@app.get("/empresas/{empresa_id}/requisicoes")
-def listar_requisicoes(empresa_id: int):
-    return consultar(
-        """
-        SELECT r.id,
-               d.nome AS direito,
-               r.titular_ref,
-               r.descricao,
-               to_char(r.data_requisicao, 'DD/MM/YYYY') AS data_requisicao,
-               r.prazo_dias,
-               to_char(r.data_requisicao + r.prazo_dias, 'DD/MM/YYYY') AS data_limite,
-               r.status,
-               (r.status <> 'concluida'
-                AND CURRENT_DATE > r.data_requisicao + r.prazo_dias) AS atrasada,
-               (r.data_requisicao + r.prazo_dias - CURRENT_DATE) AS dias_restantes
-        FROM requisicao_titular r
-        JOIN direito_titular d ON d.id = r.direito_id
-        WHERE r.empresa_id = %s
-        ORDER BY r.id DESC
-        """,
-        (empresa_id,),
-    )
-
-
-@app.post("/empresas/{empresa_id}/requisicoes", status_code=201)
-def criar_requisicao(empresa_id: int, requisicao: NovaRequisicao):
-    exigir_escrita()
-    if not consultar("SELECT 1 FROM empresa WHERE id = %s", (empresa_id,)):
-        raise HTTPException(status_code=404, detail="Empresa não encontrada")
-    if not consultar(
-        "SELECT 1 FROM direito_titular WHERE id = %s", (requisicao.direito_id,)
-    ):
-        raise HTTPException(status_code=422, detail="Direito inválido")
-    return consultar(
-        """
-        INSERT INTO requisicao_titular
-            (empresa_id, direito_id, titular_ref, descricao, prazo_dias)
-        VALUES (%s, %s, %s, %s, %s)
-        RETURNING id
-        """,
-        (
-            empresa_id,
-            requisicao.direito_id,
-            requisicao.titular_ref,
-            requisicao.descricao,
-            requisicao.prazo_dias,
-        ),
-    )[0]
-
-
-@app.patch("/requisicoes/{requisicao_id}")
-def atualizar_requisicao(requisicao_id: int, dados: NovoStatus):
-    exigir_escrita()
-    linhas = consultar(
-        """
-        UPDATE requisicao_titular
-        SET status = %s,
-            concluida_em = CASE WHEN %s = 'concluida' THEN CURRENT_DATE ELSE NULL END
-        WHERE id = %s
-        RETURNING id, status
-        """,
-        (dados.status, dados.status, requisicao_id),
-    )
-    if not linhas:
-        raise HTTPException(status_code=404, detail="Requisição não encontrada")
-    return linhas[0]
-
+# ---------------------------------------------------------------------------
+# Autenticação
+# ---------------------------------------------------------------------------
 
 senhas = PasswordHash.recommended()
 HASH_FALSO = senhas.hash("senha-falsa-para-igualar-o-tempo")
@@ -404,16 +226,9 @@ ALGORITMO_JWT = "HS256"
 DURACAO_TOKEN_HORAS = 8
 
 
-class Cadastro(BaseModel):
-    empresa_nome: str = Field(min_length=2, max_length=200)
-    setor: str | None = Field(default=None, max_length=100)
-    email: str = Field(min_length=5, max_length=200)
-    senha: str = Field(min_length=8, max_length=200)
-
-
-class Login(BaseModel):
-    email: str = Field(max_length=200)
-    senha: str = Field(max_length=200)
+def exigir_escrita():
+    if os.getenv("PERMITIR_ESCRITA") != "1":
+        raise HTTPException(status_code=403, detail="Escrita desativada neste ambiente")
 
 
 def segredo_jwt():
@@ -441,6 +256,24 @@ def usuario_atual(
         return {"id": int(dados["sub"]), "empresa_id": dados["empresa_id"]}
     except (jwt.InvalidTokenError, KeyError, ValueError):
         raise HTTPException(status_code=401, detail="Não autenticado") from None
+
+
+def empresa_do_usuario(empresa_id: int, usuario=Depends(usuario_atual)):
+    if usuario["empresa_id"] != empresa_id:
+        raise HTTPException(status_code=403, detail="Sem acesso a esta empresa")
+    return empresa_id
+
+
+class Cadastro(BaseModel):
+    empresa_nome: str = Field(min_length=2, max_length=200)
+    setor: str | None = Field(default=None, max_length=100)
+    email: str = Field(min_length=5, max_length=200)
+    senha: str = Field(min_length=8, max_length=200)
+
+
+class Login(BaseModel):
+    email: str = Field(max_length=200)
+    senha: str = Field(max_length=200)
 
 
 @app.post("/auth/cadastro", status_code=201)
@@ -499,4 +332,178 @@ def eu(usuario=Depends(usuario_atual)):
     )
     if not linhas:
         raise HTTPException(status_code=401, detail="Não autenticado")
+    return linhas[0]
+
+
+# ---------------------------------------------------------------------------
+# Plataforma de conformidade (exige login e só enxerga a própria empresa)
+# ---------------------------------------------------------------------------
+
+
+class NovoTratamento(BaseModel):
+    nome: str = Field(min_length=2, max_length=200)
+    finalidade: str = Field(min_length=3)
+    base_legal_id: int
+    categorias_dados: str | None = None
+    dados_sensiveis: bool = False
+    compartilha_com_terceiros: bool = False
+    prazo_retencao: str | None = Field(default=None, max_length=100)
+    tema_juridico: str | None = Field(default=None, max_length=60)
+
+
+class NovaRequisicao(BaseModel):
+    direito_id: int
+    titular_ref: str = Field(min_length=2, max_length=100)
+    descricao: str | None = None
+    prazo_dias: int = Field(default=15, ge=1, le=365)
+
+
+class NovoStatus(BaseModel):
+    status: Literal["aberta", "em_andamento", "concluida"]
+
+
+def pontuar_risco(tratamento):
+    pontos = 0
+    if tratamento["dados_sensiveis"]:
+        pontos += 3
+    if tratamento["compartilha_com_terceiros"]:
+        pontos += 2
+    if not tratamento["prazo_retencao"]:
+        pontos += 1
+    if pontos >= 5:
+        nivel = "alto"
+    elif pontos >= 3:
+        nivel = "medio"
+    else:
+        nivel = "baixo"
+    return pontos, nivel
+
+
+@app.get("/bases-legais")
+def bases_legais():
+    return consultar("SELECT id, nome FROM base_legal ORDER BY id")
+
+
+@app.get("/direitos-titular")
+def direitos_titular():
+    return consultar("SELECT id, nome FROM direito_titular ORDER BY id")
+
+
+@app.get("/empresas/{empresa_id}/tratamentos")
+def listar_tratamentos(empresa_id: int = Depends(empresa_do_usuario)):
+    linhas = consultar(
+        """
+        SELECT t.id, t.nome, t.finalidade, b.nome AS base_legal,
+               t.categorias_dados, t.dados_sensiveis,
+               t.compartilha_com_terceiros, t.prazo_retencao, t.tema_juridico
+        FROM tratamento t
+        JOIN base_legal b ON b.id = t.base_legal_id
+        WHERE t.empresa_id = %s
+        ORDER BY t.id
+        """,
+        (empresa_id,),
+    )
+    for linha in linhas:
+        linha["risco_pontos"], linha["risco_nivel"] = pontuar_risco(linha)
+    return linhas
+
+
+@app.post("/empresas/{empresa_id}/tratamentos", status_code=201)
+def criar_tratamento(
+    tratamento: NovoTratamento, empresa_id: int = Depends(empresa_do_usuario)
+):
+    exigir_escrita()
+    if not consultar(
+        "SELECT 1 FROM base_legal WHERE id = %s", (tratamento.base_legal_id,)
+    ):
+        raise HTTPException(status_code=422, detail="Base legal inválida")
+    return consultar(
+        """
+        INSERT INTO tratamento
+            (empresa_id, nome, finalidade, base_legal_id, categorias_dados,
+             dados_sensiveis, compartilha_com_terceiros, prazo_retencao, tema_juridico)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+        RETURNING id
+        """,
+        (
+            empresa_id,
+            tratamento.nome,
+            tratamento.finalidade,
+            tratamento.base_legal_id,
+            tratamento.categorias_dados,
+            tratamento.dados_sensiveis,
+            tratamento.compartilha_com_terceiros,
+            tratamento.prazo_retencao,
+            tratamento.tema_juridico,
+        ),
+    )[0]
+
+
+@app.get("/empresas/{empresa_id}/requisicoes")
+def listar_requisicoes(empresa_id: int = Depends(empresa_do_usuario)):
+    return consultar(
+        """
+        SELECT r.id,
+               d.nome AS direito,
+               r.titular_ref,
+               r.descricao,
+               to_char(r.data_requisicao, 'DD/MM/YYYY') AS data_requisicao,
+               r.prazo_dias,
+               to_char(r.data_requisicao + r.prazo_dias, 'DD/MM/YYYY') AS data_limite,
+               r.status,
+               (r.status <> 'concluida'
+                AND CURRENT_DATE > r.data_requisicao + r.prazo_dias) AS atrasada,
+               (r.data_requisicao + r.prazo_dias - CURRENT_DATE) AS dias_restantes
+        FROM requisicao_titular r
+        JOIN direito_titular d ON d.id = r.direito_id
+        WHERE r.empresa_id = %s
+        ORDER BY r.id DESC
+        """,
+        (empresa_id,),
+    )
+
+
+@app.post("/empresas/{empresa_id}/requisicoes", status_code=201)
+def criar_requisicao(
+    requisicao: NovaRequisicao, empresa_id: int = Depends(empresa_do_usuario)
+):
+    exigir_escrita()
+    if not consultar(
+        "SELECT 1 FROM direito_titular WHERE id = %s", (requisicao.direito_id,)
+    ):
+        raise HTTPException(status_code=422, detail="Direito inválido")
+    return consultar(
+        """
+        INSERT INTO requisicao_titular
+            (empresa_id, direito_id, titular_ref, descricao, prazo_dias)
+        VALUES (%s, %s, %s, %s, %s)
+        RETURNING id
+        """,
+        (
+            empresa_id,
+            requisicao.direito_id,
+            requisicao.titular_ref,
+            requisicao.descricao,
+            requisicao.prazo_dias,
+        ),
+    )[0]
+
+
+@app.patch("/requisicoes/{requisicao_id}")
+def atualizar_requisicao(
+    requisicao_id: int, dados: NovoStatus, usuario=Depends(usuario_atual)
+):
+    exigir_escrita()
+    linhas = consultar(
+        """
+        UPDATE requisicao_titular
+        SET status = %s,
+            concluida_em = CASE WHEN %s = 'concluida' THEN CURRENT_DATE ELSE NULL END
+        WHERE id = %s AND empresa_id = %s
+        RETURNING id, status
+        """,
+        (dados.status, dados.status, requisicao_id, usuario["empresa_id"]),
+    )
+    if not linhas:
+        raise HTTPException(status_code=404, detail="Requisição não encontrada")
     return linhas[0]
